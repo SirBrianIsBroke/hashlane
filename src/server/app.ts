@@ -1,0 +1,57 @@
+import Fastify from 'fastify';
+import fastifyStatic from '@fastify/static';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { z } from 'zod';
+import { nodeConfigs, runLab } from '../core/simulator.js';
+import { scenarios } from '../core/scenarios.js';
+
+const scenarioId = z.enum(['steady-state', 'hot-key', 'node-loss', 'tenant-surge']);
+const runSchema = z.object({
+  scenarioId: scenarioId.default('hot-key'),
+  policy: z.object({
+    requestCoalescing: z.boolean().optional(),
+    staleWhileRevalidate: z.boolean().optional(),
+    failureRerouting: z.boolean().optional(),
+    tenantRateLimits: z.boolean().optional(),
+    ttlMs: z.number().int().min(1000).max(60000).optional(),
+    staleMs: z.number().int().min(0).max(120000).optional()
+  }).default({}),
+  downNodes: z.array(z.string()).default([])
+});
+
+export interface AppOptions {
+  logger?: boolean;
+  staticRoot?: string;
+}
+
+export async function createApp(options: AppOptions = {}) {
+  const app = Fastify({ logger: options.logger ?? false });
+
+  app.get('/health', async () => ({ status: 'ok', service: 'hashlane-api' }));
+  app.get('/api/lab', async () => runLab('hot-key'));
+  app.get('/api/scenarios/:scenarioId', async (request, reply) => {
+    const parsed = scenarioId.safeParse((request.params as { scenarioId: string }).scenarioId);
+    if (!parsed.success) return reply.code(404).send({ error: 'Unknown scenario.' });
+    return scenarios[parsed.data];
+  });
+  app.get('/api/nodes', async () => ({ nodes: nodeConfigs }));
+  app.post('/api/run', async (request, reply) => {
+    const parsed = runSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Invalid simulation contract.', issues: parsed.error.issues });
+    }
+    return runLab(parsed.data.scenarioId, parsed.data.policy, parsed.data.downNodes);
+  });
+
+  const staticRoot = options.staticRoot ?? resolve(process.cwd(), 'dist/client');
+  if (existsSync(staticRoot)) {
+    await app.register(fastifyStatic, { root: staticRoot });
+    app.setNotFoundHandler((request, reply) => {
+      if (request.raw.url?.startsWith('/api/')) return reply.code(404).send({ error: 'Not found.' });
+      return reply.sendFile('index.html');
+    });
+  }
+
+  return app;
+}
