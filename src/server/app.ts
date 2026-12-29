@@ -1,4 +1,5 @@
 import Fastify from 'fastify';
+import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -7,9 +8,9 @@ import { nodeConfigs, runLab } from '../core/simulator.js';
 import { scenarios } from '../core/scenarios.js';
 
 const scenarioId = z.enum(['steady-state', 'hot-key', 'node-loss', 'tenant-surge']);
-const runSchema = z.object({
+const runSchema = z.strictObject({
   scenarioId: scenarioId.default('hot-key'),
-  policy: z.object({
+  policy: z.strictObject({
     requestCoalescing: z.boolean().optional(),
     staleWhileRevalidate: z.boolean().optional(),
     failureRerouting: z.boolean().optional(),
@@ -17,7 +18,10 @@ const runSchema = z.object({
     ttlMs: z.number().int().min(1000).max(60000).optional(),
     staleMs: z.number().int().min(0).max(120000).optional()
   }).default({}),
-  downNodes: z.array(z.string()).default([])
+  downNodes: z.array(z.enum(nodeConfigs.map(({ id }) => id)))
+    .max(nodeConfigs.length)
+    .refine((nodes) => new Set(nodes).size === nodes.length)
+    .default([])
 });
 
 export interface AppOptions {
@@ -26,7 +30,13 @@ export interface AppOptions {
 }
 
 export async function createApp(options: AppOptions = {}) {
-  const app = Fastify({ logger: options.logger ?? false });
+  const app = Fastify({ logger: options.logger ?? false, bodyLimit: 4096 });
+  await app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
+  app.addHook('onRequest', async (_request, reply) => {
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('X-Frame-Options', 'DENY');
+    reply.header('Referrer-Policy', 'same-origin');
+  });
 
   app.get('/health', async () => ({ status: 'ok', service: 'hashlane-api' }));
   app.get('/api/lab', async () => runLab('hot-key'));
@@ -39,7 +49,7 @@ export async function createApp(options: AppOptions = {}) {
   app.post('/api/run', async (request, reply) => {
     const parsed = runSchema.safeParse(request.body);
     if (!parsed.success) {
-      return reply.code(400).send({ error: 'Invalid simulation contract.', issues: parsed.error.issues });
+      return reply.code(400).send({ error: 'Invalid simulation contract.' });
     }
     return runLab(parsed.data.scenarioId, parsed.data.policy, parsed.data.downNodes);
   });

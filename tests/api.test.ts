@@ -10,6 +10,21 @@ afterEach(async () => {
 });
 
 describe('Hashlane API', () => {
+  it('rejects invalid node sets and unrecognized options', async () => {
+    app = await createApp();
+    for (const payload of [
+      { downNodes: ['unknown'] },
+      { downNodes: ['cache-01', 'cache-01'] },
+      { policy: { unknown: true } },
+      { other: true }
+    ]) {
+      const response = await app.inject({ method: 'POST', url: '/api/run', payload });
+      expect(response.statusCode).toBe(400);
+    }
+    const large = await app.inject({ method: 'POST', url: '/api/run', payload: { text: 'a'.repeat(4096) } });
+    expect(large.statusCode).toBe(413);
+  });
+
   it('reports service health', async () => {
     app = await createApp();
     const response = await app.inject({ method: 'GET', url: '/health' });

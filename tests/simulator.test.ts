@@ -1,7 +1,24 @@
 import { describe, expect, it } from 'vitest';
+import { scenarios } from '../src/core/scenarios.js';
 import { protectedPolicy, runLab, simulate, unprotectedPolicy } from '../src/core/simulator.js';
 
 describe('traffic simulation', () => {
+  it('keeps simultaneous fills and later reads separate for each tenant', () => {
+    const scenario = scenarios['steady-state'];
+    const original = scenario.requests;
+    try {
+      scenario.requests = ['north', 'south', 'east', 'north', 'south'].map((tenant, index) => ({
+        id: String(index), at: index < 2 ? 0 : 500, key: 'profile', tenant
+      }));
+      const { metrics } = simulate('steady-state');
+      expect(metrics.originRequests).toBe(3);
+      expect(metrics.cacheHits).toBe(2);
+      expect(metrics.coalescedRequests).toBe(0);
+    } finally {
+      scenario.requests = original;
+    }
+  });
+
   it('coalesces the hot-key burst into bounded origin work', () => {
     const report = runLab('hot-key');
     expect(report.protectedRun.metrics.originRequests).toBeLessThan(report.unprotectedRun.metrics.originRequests);

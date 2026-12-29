@@ -196,8 +196,9 @@ export function simulate(
       }
 
       if (primaryNodeId !== selectedNodeId) mutable.reroutedRequests += 1;
-      const lookup = selectedNode.lookup(event.key, at);
-      const pendingId = `${selectedNodeId}:${event.key}`;
+      const cacheKey = JSON.stringify([event.tenant, event.key]);
+      const lookup = selectedNode.lookup(cacheKey, at);
+      const pendingId = `${selectedNodeId}:${cacheKey}`;
 
       if (lookup.state === 'fresh') {
         mutable.cacheHits += 1;
@@ -220,7 +221,7 @@ export function simulate(
         if (!pendingOrigins.has(pendingId)) {
           pendingOrigins.add(pendingId);
           mutable.originRequests += 1;
-          pendingFills.set(pendingId, { node: selectedNode, key: event.key, value: `origin:${event.key}` });
+          pendingFills.set(pendingId, { node: selectedNode, key: cacheKey, value: `origin:${cacheKey}` });
         } else {
           mutable.coalescedRequests += 1;
         }
@@ -254,7 +255,7 @@ export function simulate(
       mutable.originRequests += 1;
       const latencyMs = originLatency(event.key) + selectedNode.config.latencyMs;
       mutable.latencies.push(latencyMs);
-      pendingFills.set(pendingId, { node: selectedNode, key: event.key, value: `origin:${event.key}` });
+      pendingFills.set(pendingId, { node: selectedNode, key: cacheKey, value: `origin:${cacheKey}` });
       traces.push({
         ...event,
         nodeId: selectedNodeId,
